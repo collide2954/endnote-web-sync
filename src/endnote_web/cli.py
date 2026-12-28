@@ -2,14 +2,16 @@
 
 import argparse
 import sys
+from contextlib import closing
 from getpass import getpass
 from pathlib import Path
 
 from httpx import Client, HTTPError, TransportError
 
 from endnote_web.desktop import OFFLINE, Desktop, DesktopError, Settings
+from endnote_web.screen import Screen, missing, summary
 from endnote_web.service import Service, ServiceError
-from endnote_web.sync import Result, SyncError, sync
+from endnote_web.sync import Result, SyncError, saved_references, sync
 
 FOLDER = Path.home() / "Documents" / "EndNote"
 NAME = "My EndNote Library"
@@ -35,8 +37,8 @@ def _parse(arguments: list[str] | None) -> Options:
         "action",
         nargs="?",
         default="sync",
-        choices=["sync", "setup", "remove"],
-        help="sync now (the default), set up the sync, or remove it and keep the library",
+        choices=["sync", "missing", "setup", "remove"],
+        help="sync now (default), list what has no file, set up, or remove and keep the library",
     )
     parser.add_argument("--output", type=Path, help=f"for setup, the folder ({FOLDER})")
     parser.add_argument("--name", help=f"for setup, the name of the library ({NAME})")
@@ -52,62 +54,57 @@ def _parse(arguments: list[str] | None) -> Options:
     return parser.parse_args(arguments, Options())
 
 
-def summary(result: Result) -> str:
-    """Return what a sync did, for a person."""
-    lines = [
-        f"{result.references} references, {result.files} files, {result.downloaded} new downloads"
-    ]
-    parts = [
-        (result.without_files, "references have no file in EndNote Web"),
-        (result.edited, "files were edited here and stay as they are"),
-        (
-            result.set_aside,
-            "edited files changed in EndNote Web too, and were kept under new names",
-        ),
-        (result.failed, "files are missing, and the next sync tries them again"),
-    ]
-    for names, meaning in parts:
-        if names:
-            lines += [f"{len(names)} {meaning}:", *(f"  {name}" for name in names)]
-    return "\n".join(lines)
-
-
-def _setup(desktop: Desktop, http: Client, options: Options) -> Result:
+def _setup(desktop: Desktop, http: Client, options: Options, screen: Screen) -> Result:
     desktop.check()
     email = input("EndNote email: ").strip()
     password = getpass("EndNote password: ")
     service = Service(http)
+    screen.wait("Signing in …")
     service.sign_in(email, password)
     library = options.output.expanduser().absolute() / f"{options.name}.enl"
-    print("signed in, now installing the program")
+    screen.wait("Installing the program …")
     desktop.save(Settings(email, library), password)
     desktop.install()
-    result = sync(service, library, print, accept_removals=options.accept_removals)
+    screen.wait("Copying the library …")
+    result = sync(service, library, screen.downloaded, accept_removals=options.accept_removals)
     if options.timer:
         desktop.start_timer()
-    print(f"the library is {library}\nto sync it again, run: endnote-sync")
     return result
 
 
-def _sync(desktop: Desktop, http: Client, options: Options) -> Result:
+def _sync(desktop: Desktop, http: Client, options: Options, screen: Screen) -> Result:
     settings = desktop.settings()
     service = Service(http)
+    screen.wait("Checking EndNote Web …")
     service.sign_in(settings.email, desktop.password(settings.email))
-    return sync(service, settings.library, print, accept_removals=options.accept_removals)
+    accept = options.accept_removals
+    return sync(service, settings.library, screen.downloaded, accept_removals=accept)
+
+
+def _missing(desktop: Desktop, screen: Screen) -> str:
+    references = saved_references(desktop.settings().library)
+    if not references:
+        msg = "this computer has no copy yet, so run: endnote-sync"
+        raise SyncError(msg)
+    return missing(references, screen)
 
 
 def main(arguments: list[str] | None = None, desktop: Desktop | None = None) -> int:
     """Run the command and return its exit status."""
     options = _parse(arguments)
     desktop = desktop or Desktop()
+    screen = Screen()
     try:
         if options.action == "remove":
             desktop.remove()
             print("the sync is removed, and the library stays where it is")
             return 0
-        with Client(timeout=60) as http:
-            is_setup = options.action == "setup"
-            result = (_setup if is_setup else _sync)(desktop, http, options)
+        if options.action == "missing":
+            print(_missing(desktop, screen))
+            return 0
+        is_setup = options.action == "setup"
+        with closing(screen), Client(timeout=60) as http:
+            result = (_setup if is_setup else _sync)(desktop, http, options, screen)
         if options.scheduled and result.failed:
             desktop.notify(f"{len(result.failed)} files are missing. To see them, run endnote-sync")
     except TransportError as error:
@@ -121,7 +118,9 @@ def main(arguments: list[str] | None = None, desktop: Desktop | None = None) -> 
     except (KeyboardInterrupt, EOFError):
         print("\nstopped", file=sys.stderr)
         return 130
-    print(summary(result))
+    print(summary(result, screen))
+    if is_setup:
+        print(f"\nThe library is {desktop.settings().library}\nTo sync it again, run: endnote-sync")
     return 1 if result.failed else 0
 
 

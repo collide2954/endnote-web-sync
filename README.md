@@ -41,6 +41,7 @@ change to the code, run the setup again.
 | Command | Effect |
 |:--|:--|
 | `endnote-sync` | Syncs now |
+| `endnote-sync missing` | Lists the references without a file, with links to their pages |
 | `endnote-sync setup` | Saves a new password or another place |
 | `endnote-sync setup --timer` | Also syncs every four hours without you |
 | `endnote-sync remove` | Removes the timer, the password and the program, and keeps the library |
@@ -101,6 +102,7 @@ endnote-web-sync/
 │       ├── service.py     The sign-in, the queries and the downloads
 │       ├── sync.py        Compares the references and the files, and gets what is new
 │       ├── library.py     Writes the .enl file
+│       ├── screen.py      What the command shows in a terminal
 │       ├── desktop.py     The keyring, the timer, the notifications and the installation
 │       └── cli.py         The command
 └── tests/
@@ -108,6 +110,7 @@ endnote-web-sync/
     ├── test_service.py
     ├── test_sync.py
     ├── test_library.py
+    ├── test_screen.py
     ├── test_cli.py
     ├── test_desktop.py
     └── test_readme.py     Compares this map with the files

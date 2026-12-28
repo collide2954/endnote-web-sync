@@ -52,7 +52,7 @@ def test_every_page_is_read(tmp_path: Path) -> None:
 def test_each_file_is_saved_with_its_bytes(tmp_path: Path) -> None:
     result = run(Fake([reference(1), reference(2, files=[])]), tmp_path)
     assert pdfs(tmp_path) == {"Garcia 1.pdf": PDF}
-    assert (result.files, result.downloaded, result.without_files) == (1, 1, ["Paper 2"])
+    assert (result.files, result.downloaded, result.without_files) == (1, 1, 1)
 
 
 def test_a_new_reference_arrives_and_a_deleted_one_goes(tmp_path: Path) -> None:

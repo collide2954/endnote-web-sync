@@ -35,7 +35,7 @@ class Result:
     references: int = 0
     files: int = 0
     downloaded: int = 0
-    without_files: list[str] = field(default_factory=list)
+    without_files: int = 0
     edited: list[str] = field(default_factory=list)
     set_aside: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
@@ -180,12 +180,17 @@ def _only_one(data: Path) -> Generator[None]:
         yield
 
 
-def _check_loss(raw: Path, count: int) -> None:
-    """Stop when more than half of the references are gone, which points to a fault."""
+def saved_references(library: Path) -> list[Record]:
+    """Return the references of the copy on this computer, and none before the first sync."""
+    raw = library.with_suffix(".library.json")
     if not raw.is_file():
-        return
-    old = cast("dict[str, Json]", json.loads(raw.read_text("utf-8")))
-    before = len(records(old.get("references")))
+        return []
+    return records(cast("dict[str, Json]", json.loads(raw.read_text("utf-8"))).get("references"))
+
+
+def _check_loss(library: Path, count: int) -> None:
+    """Stop when more than half of the references are gone, which points to a fault."""
+    before = len(saved_references(library))
     if before >= SMALL_LIBRARY and count < before / 2:
         msg = (
             f"EndNote Web has {count} references, and this computer has {before}. Nothing changed."
@@ -203,7 +208,8 @@ def sync(
 ) -> Result:
     """Bring `library`, an .enl file, and its data folder in line with EndNote Web.
 
-    No file is deleted. The library is written again only when something has changed.
+    No file is deleted. The library is written again only when something has changed. `report` gets
+    the name of each new file.
     """
     data = library.with_suffix(".Data")
     raw = library.with_suffix(".library.json")
@@ -211,11 +217,10 @@ def sync(
         outline = service.outline()
         references = read_references(service, outline)
         if not accept_removals:
-            _check_loss(raw, len(references))
+            _check_loss(library, len(references))
         files = Files(data)
         result = Result(references=len(references))
         present: list[Attachment] = []
-        titles = {text(r["guid"]): text(r.get("title")) for r in references}
         try:
             for record in references:
                 own = attachments(record)
@@ -230,10 +235,10 @@ def sync(
                         result.failed.append(f"{name}: {error}")
                         continue
                     if result.downloaded > before:
-                        report(f"downloaded {name}")
+                        report(name)
                     present.append(file)
                 if not own:
-                    result.without_files.append(titles[text(record["guid"])])
+                    result.without_files += 1
         finally:
             files.save()
         result.files = len(present)

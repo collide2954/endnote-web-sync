@@ -167,6 +167,29 @@ def test_a_sync_before_the_setup_names_the_command(
     assert "endnote-sync setup" in capsys.readouterr().err
 
 
+def test_the_missing_files_are_listed_without_a_connection(
+    computer: Computer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    computer.fake.references.append(reference(2, files=[]))
+    computer.fake.quantity = 2
+    computer.setup()
+    capsys.readouterr()
+    computer.programs.secrets.clear()
+    assert computer.run("missing") == 0
+    out = capsys.readouterr().out
+    assert "Paper 2" in out
+    assert "Paper 1" not in out
+
+
+def test_a_list_before_the_first_copy_names_the_command(
+    computer: Computer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    computer.setup()
+    computer.library.with_suffix(".library.json").unlink()
+    assert computer.run("missing") == 1
+    assert "run: endnote-sync" in capsys.readouterr().err
+
+
 def test_the_removal_keeps_the_library(computer: Computer) -> None:
     computer.setup("--timer")
     assert computer.run("remove") == 0

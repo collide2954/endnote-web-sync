@@ -1,0 +1,56 @@
+[workspace]
+name = "endnote-web-sync"
+version = "2026.12.28"
+description = "Keeps a copy of an EndNote Web library and its PDF files on this computer"
+authors = ["Brett Gilio <194427610+collide2954@users.noreply.github.com>"]
+license = "Apache-2.0"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+requires-pixi = ">=0.87"
+
+[dependencies]
+python = "3.13.*"
+httpx = ">=0.29.0,<0.30"
+# The build backend of the package. It comes from conda-forge, so an install needs no PyPI.
+hatchling = ">=1.27,<2"
+
+[pypi-dependencies]
+endnote-web-sync = { path = ".", editable = true }
+
+[pypi-options]
+no-build-isolation = ["endnote-web-sync"]
+
+[feature.dev.dependencies]
+ruff = ">=0.14,<1"
+basedpyright = ">=1.40,<2"
+pytest = ">=9,<10"
+pre-commit = ">=4,<5"
+
+[environments]
+default = { features = ["dev"] }
+# The installed copy has only what the program needs to run.
+sync = []
+
+[tasks.setup]
+cmd = "endnote-sync setup"
+description = "Install the sync: save the sign-in, and copy the library"
+
+[tasks.fmt]
+cmd = "ruff format src tests && ruff check --fix src tests"
+description = "Format and auto-fix"
+
+[tasks.lint]
+cmd = "ruff format --check src tests && ruff check src tests"
+description = "Check formatting and lint"
+
+[tasks.types]
+cmd = "basedpyright"
+description = "Type check"
+
+[tasks.test]
+cmd = "pytest"
+description = "Run the unit tests"
+
+[tasks.check]
+depends-on = ["lint", "types", "test"]
+description = "Run every check that pre-commit runs"

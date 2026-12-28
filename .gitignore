@@ -1,0 +1,10 @@
+.pixi/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# A copied library holds the full text of papers and stays out of git.
+*.enl
+*.Data/
+*.library.json

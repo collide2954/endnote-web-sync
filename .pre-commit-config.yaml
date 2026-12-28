@@ -1,0 +1,25 @@
+# Install once with: pixi run pre-commit install
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-toml
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+  - repo: local
+    hooks:
+      - id: check
+        name: pixi run check
+        entry: pixi run check
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: pixi-lock
+        name: pixi.lock matches pixi.toml
+        entry: pixi lock --check
+        language: system
+        files: ^(pixi\.toml|pixi\.lock|pyproject\.toml)$
+        pass_filenames: false

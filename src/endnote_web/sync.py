@@ -16,10 +16,11 @@ from typing import cast
 import httpx
 
 from endnote_web.library import FIGURE, Attachment, write
-from endnote_web.service import Json, Record, Service, ServiceError, records, text
+from endnote_web.service import Json, Record, Service, ServiceError, StopError, records, text
 
 LONGEST_NAME = 200  # bytes, since Linux allows 255 for a file name
 SMALL_LIBRARY = 20  # references, below which a large loss is no sign of a fault
+EXTENSION = re.compile(r"\.\w{1,10}")
 UNSAFE = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f]')
 GUID = re.compile(r"[\w-]+")
 
@@ -30,7 +31,7 @@ class SyncError(Exception):
 
 @dataclass(slots=True)
 class Result:
-    """What a sync did. `failed` has a line for each file that is still missing."""
+    """What a sync did. `failed` has a line for each file that did not arrive."""
 
     references: int = 0
     files: int = 0
@@ -43,9 +44,12 @@ class Result:
 
 def file_name(name: str) -> str:
     """Return `name` as a safe name for a file, with its extension."""
-    path = Path(UNSAFE.sub("_", name).strip().lstrip(".") or "file")
-    stem = path.stem.encode()[: LONGEST_NAME - len(path.suffix.encode())]
-    return stem.decode(errors="ignore") + path.suffix
+    name = UNSAFE.sub("_", name).strip().lstrip(".") or "file"
+    suffix = Path(name).suffix
+    if EXTENSION.fullmatch(suffix) is None:
+        suffix = ""  # the text after a full stop in a title is no extension
+    stem = name.removesuffix(suffix).encode()[: LONGEST_NAME - len(suffix.encode())]
+    return stem.decode(errors="ignore") + suffix
 
 
 def _guid(value: str) -> str:
@@ -104,30 +108,61 @@ def read_references(service: Service, outline: Record) -> list[Record]:
     return sorted(found.values(), key=lambda r: (text(r.get("createdTimestamp")), text(r["guid"])))
 
 
-class Files:
-    """The folder with the attached files, and the size that each one had after its download.
+def _saved_json(path: Path) -> dict[str, Json]:
+    """Return a JSON file of an earlier sync. A missing or damaged one is empty, and comes back."""
+    try:
+        content = cast("Json", json.loads(path.read_text("utf-8")))
+    except (FileNotFoundError, ValueError):
+        return {}
+    return content if isinstance(content, dict) else {}
 
-    A file with another size than after its download was edited on this computer.
+
+@dataclass(frozen=True, slots=True)
+class Download:
+    """The size and the SHA-256 of a file after its download."""
+
+    size: int
+    digest: str
+
+
+def _measure(path: Path) -> Download:
+    with path.open("rb") as file:
+        return Download(path.stat().st_size, hashlib.file_digest(file, "sha256").hexdigest())
+
+
+class Files:
+    """The folder with the attached files, and the state that each one had after its download.
+
+    A file with another state than after its download was edited on this computer.
     """
 
     def __init__(self, data: Path) -> None:
         """Use the PDF folder in `data`, the data folder of a library."""
         self._folder: Path = data / "PDF"
         self._list: Path = data / "sync.json"
-        self._sizes: dict[str, Json] = {}
-        if self._list.is_file():
-            self._sizes = cast("dict[str, Json]", json.loads(self._list.read_text("utf-8")))
+        self._downloads: dict[str, Download] = {}
+        for name, saved in _saved_json(self._list).items():
+            own = saved if isinstance(saved, dict) else {}  # it was a number before 2026.12.28.2
+            size, digest = text(own.get("size")), text(own.get("sha256"))
+            if size.isdecimal() and digest:
+                self._downloads[name] = Download(int(size), digest)
+
+    def has(self, file: Attachment) -> bool:
+        """Return whether this computer has `file`, maybe in an older state."""
+        return (self._folder / file.path).is_file()
 
     def update(self, service: Service, file: Attachment, result: Result) -> None:
         """Download `file` if it is missing or has changed in EndNote Web."""
+        self._follow_new_name(file)
         path = self._folder / file.path
         own = path.stat().st_size if path.is_file() else None
-        after_download = self._sizes.get(file.path)
+        before = self._downloads.get(file.path)
         if own is not None and file.size in {None, own}:
-            self._sizes[file.path] = own
+            if before is None or before.size != own:
+                self._downloads[file.path] = _measure(path)
             return
-        is_edited = own is not None and own != after_download
-        if is_edited and file.size == after_download:
+        is_edited = own is not None and _measure(path) != before
+        if is_edited and before is not None and file.size == before.size:
             result.edited.append(path.name)
             return
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -142,12 +177,21 @@ class Files:
             part.replace(path)
         finally:
             part.unlink(missing_ok=True)
-        self._sizes[file.path] = size
+        self._downloads[file.path] = _measure(path)
         result.downloaded += 1
 
+    def _follow_new_name(self, file: Attachment) -> None:
+        """Give a file the name that it now has in EndNote Web. Each file has its own folder."""
+        path = self._folder / file.path
+        for old in [name for name in self._downloads if Path(name).parent.name == path.parent.name]:
+            if old != file.path and (self._folder / old).is_file() and not path.exists():
+                (self._folder / old).rename(path)
+                self._downloads[file.path] = self._downloads.pop(old)
+
     def save(self) -> None:
-        """Write the list of sizes."""
-        _replace(self._list, json.dumps(self._sizes, indent=2, ensure_ascii=False) + "\n")
+        """Write the list of downloads."""
+        content = {k: {"size": v.size, "sha256": v.digest} for k, v in self._downloads.items()}
+        _replace(self._list, json.dumps(content, indent=2, ensure_ascii=False) + "\n")
 
 
 def _free(path: Path) -> Path:
@@ -182,10 +226,7 @@ def _only_one(data: Path) -> Generator[None]:
 
 def saved_references(library: Path) -> list[Record]:
     """Return the references of the copy on this computer, and none before the first sync."""
-    raw = library.with_suffix(".library.json")
-    if not raw.is_file():
-        return []
-    return records(cast("dict[str, Json]", json.loads(raw.read_text("utf-8"))).get("references"))
+    return records(_saved_json(library.with_suffix(".library.json")).get("references"))
 
 
 def _check_loss(library: Path, count: int) -> None:
@@ -229,14 +270,14 @@ def sync(
                     name = Path(file.path).name
                     try:
                         files.update(service, file, result)
-                    except httpx.ConnectError:
-                        raise  # offline, so every other file would fail too
+                    except (httpx.ConnectError, httpx.ConnectTimeout, StopError):
+                        raise  # every other file would fail too
                     except (ServiceError, httpx.HTTPError) as error:
                         result.failed.append(f"{name}: {error}")
-                        continue
                     if result.downloaded > before:
                         report(name)
-                    present.append(file)
+                    if files.has(file):
+                        present.append(file)
                 if not own:
                     result.without_files += 1
         finally:

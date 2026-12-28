@@ -60,12 +60,14 @@ A program can read the `.enl` file with any SQLite library. The table `refs` hol
   at the next sync that writes it.
 - A PDF that you edited here is never overwritten. When it changes in EndNote Web too, your version
   gets a new name that ends in `(edited here)`.
+- A PDF that gets a new name in EndNote Web gets it here too, with your edits.
 - A reference that you delete in EndNote Web leaves the `.enl` file, and its PDF stays in the folder.
 - When more than half of the references are gone from EndNote Web, the sync stops and changes nothing.
   `endnote-sync --accept-removals` confirms the loss.
 
 ## Limits
 
+- A PDF that changes in EndNote Web without a change of its size is not noticed.
 - The EndNote license of December 2026 does not mention automated access. It bans reverse engineering,
   and an institutional license can have other terms. Read yours before you use this program.
 - Groups, tags and text styles such as italics are only in the JSON file.

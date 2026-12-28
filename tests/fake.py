@@ -42,6 +42,8 @@ class Fake:
         self.faults: list[int] = []
         self.downloads: list[str] = []
         self.is_offline: bool = False
+        self.offline_error: type[httpx.TransportError] = httpx.ConnectError
+        self.refusal: int = 0
         self.token: str = secrets.token_hex()
 
     def answer(self, request: httpx.Request) -> httpx.Response:
@@ -57,11 +59,16 @@ class Fake:
             return httpx.Response(self.faults.pop(0))
         if request.url.path == "/graphql":
             return httpx.Response(200, json={"data": {"user": self._query(request.content)}})
+        return self._download(request.url.path)
+
+    def _download(self, path: str) -> httpx.Response:
         if self.is_offline:
             msg = "offline"
-            raise httpx.ConnectError(msg)
-        self.downloads.append(request.url.path)
-        return httpx.Response(200, content=self.content.get(request.url.path, PDF))
+            raise self.offline_error(msg)
+        self.downloads.append(path)
+        if self.refusal:
+            return httpx.Response(self.refusal)
+        return httpx.Response(200, content=self.content.get(path, PDF))
 
     def _query(self, body: bytes) -> dict[str, object]:
         query = cast("dict[str, str]", json.loads(body))["query"]

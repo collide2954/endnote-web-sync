@@ -1,6 +1,7 @@
 """The endnote-sync command."""
 
 import argparse
+import sqlite3
 import sys
 from contextlib import closing
 from getpass import getpass
@@ -23,8 +24,8 @@ class Options(argparse.Namespace):
     """The options of the command."""
 
     action: str = "sync"
-    output: Path = FOLDER
-    name: str = NAME
+    output: Path | None = None
+    name: str | None = None
     accept_removals: bool = False
     timer: bool = False
     scheduled: bool = False
@@ -54,7 +55,17 @@ def _parse(arguments: list[str] | None) -> Options:
         "--timer", action="store_true", help="for setup, also sync every four hours without you"
     )
     parser.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
-    return parser.parse_args(arguments, Options())
+    options = parser.parse_args(arguments, Options())
+    if options.action != "setup" and (options.output or options.name or options.timer):
+        parser.error("--output, --name and --timer belong to the setup: endnote-sync setup ...")
+    return options
+
+
+def _library(options: Options, last: Settings | None) -> Path:
+    """Return the .enl file for a setup. A later setup keeps the place unless told otherwise."""
+    folder = options.output or (last.library.parent if last else FOLDER)
+    name = options.name or (last.library.stem if last else NAME)
+    return folder.expanduser().absolute() / f"{name}.enl"
 
 
 def _setup(desktop: Desktop, http: Client, options: Options, screen: Screen) -> Result:
@@ -64,7 +75,7 @@ def _setup(desktop: Desktop, http: Client, options: Options, screen: Screen) -> 
     service = Service(http)
     screen.wait("Signing in …")
     service.sign_in(email, password)
-    library = options.output.expanduser().absolute() / f"{options.name}.enl"
+    library = _library(options, desktop.last_settings())
     screen.wait("Installing the program …")
     desktop.save(Settings(email, library), password)
     desktop.install()
@@ -109,11 +120,13 @@ def main(arguments: list[str] | None = None, desktop: Desktop | None = None) -> 
         with closing(screen), Client(timeout=60) as http:
             result = (_setup if is_setup else _sync)(desktop, http, options, screen)
         if options.scheduled and result.failed:
-            desktop.notify(f"{len(result.failed)} files are missing. To see them, run endnote-sync")
+            desktop.notify(
+                f"{len(result.failed)} files did not arrive. To see them, run endnote-sync"
+            )
     except TransportError as error:
         print(f"endnote-sync: no connection to EndNote Web: {error}", file=sys.stderr)
         return OFFLINE
-    except (ServiceError, SyncError, DesktopError, HTTPError, OSError) as error:
+    except (ServiceError, SyncError, DesktopError, HTTPError, OSError, sqlite3.Error) as error:
         print(f"endnote-sync: {error}", file=sys.stderr)
         if options.scheduled:
             desktop.notify(str(error))

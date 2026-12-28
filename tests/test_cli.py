@@ -1,3 +1,4 @@
+import sqlite3
 from functools import partial
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import pytest
 from tests.fake import EMAIL, PASSWORD, Fake, reference
 
 from endnote_web import cli
-from endnote_web.desktop import OFFLINE, SOURCE, Desktop, DesktopError
+from endnote_web.desktop import OFFLINE, SOURCE, Desktop, DesktopError, Settings
 from endnote_web.service import Service
 
 
@@ -197,6 +198,62 @@ def test_the_version_is_the_one_in_both_manifests(capsys: pytest.CaptureFixture[
     shown = capsys.readouterr().out.split()[-1]
     for name in ("pixi.toml", "pyproject.toml"):
         assert f'\nversion = "{shown}"\n' in (SOURCE / name).read_text()
+
+
+def test_a_later_setup_keeps_the_place_of_the_library(computer: Computer) -> None:
+    computer.setup()
+    assert computer.run("setup") == 0
+    assert Desktop(computer.home).settings().library == computer.library
+
+
+def test_a_setup_with_another_account_forgets_the_old_password(computer: Computer) -> None:
+    desktop = Desktop(computer.home, computer.programs.run)
+    desktop.save(Settings("old@example.org", computer.library), "old")
+    computer.setup()
+    assert list(computer.programs.secrets) == [EMAIL]
+
+
+@pytest.mark.parametrize("option", [["--output", "x"], ["--name", "x"], ["--timer"]])
+def test_an_option_of_the_setup_is_refused_elsewhere(computer: Computer, option: list[str]) -> None:
+    with pytest.raises(SystemExit) as stop:
+        computer.run(*option)
+    assert stop.value.code == 2
+
+
+def test_damaged_settings_name_the_command(
+    computer: Computer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    computer.setup()
+    (computer.home / ".config/endnote-web-sync.json").write_text("{")
+    assert computer.run() == 1
+    assert "endnote-sync setup" in capsys.readouterr().err
+
+
+def test_a_full_disk_has_a_plain_message(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail(*_: object, **_options: object) -> None:
+        msg = "database or disk is full"
+        raise sqlite3.OperationalError(msg)
+
+    computer.setup()
+    monkeypatch.setattr(cli, "sync", fail)
+    assert computer.run() == 1
+    assert capsys.readouterr().err == "endnote-sync: database or disk is full\n"
+
+
+def test_a_failed_notification_does_not_stop_the_command(computer: Computer) -> None:
+    computer.setup()
+    computer.programs.secrets.clear()
+    computer.programs.missing = "--app-name=EndNote sync"
+    assert computer.run("--scheduled") == 1
+
+
+def test_the_removal_works_without_a_password_in_the_keyring(computer: Computer) -> None:
+    computer.setup()
+    computer.programs.secrets.clear()
+    assert computer.run("remove") == 0
+    assert list(computer.home.rglob("*endnote*")) == []
 
 
 def test_the_removal_keeps_the_library(computer: Computer) -> None:

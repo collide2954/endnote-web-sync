@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -106,25 +107,39 @@ class Desktop:
         """
         self._run(["which", *HOST_PROGRAMS], "")
 
+    def last_settings(self) -> Settings | None:
+        """Return the saved settings, or nothing when they are missing or damaged."""
+        try:
+            own = cast("dict[str, str]", json.loads(self._settings.read_text("utf-8")))
+            return Settings(own["email"], Path(own["library"]))
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            return None
+
     def settings(self) -> Settings:
         """Return the saved settings.
 
         Raises:
-            DesktopError: when the setup did not run yet.
+            DesktopError: when the setup did not run yet, or its file is damaged.
         """
-        if not self._settings.is_file():
-            msg = f"there are no settings yet, so run: {COMMAND} setup"
+        own = self.last_settings()
+        if own is None:
+            msg = f"there are no settings to read, so run: {COMMAND} setup"
             raise DesktopError(msg)
-        own = cast("dict[str, str]", json.loads(self._settings.read_text("utf-8")))
-        return Settings(own["email"], Path(own["library"]))
+        return own
 
     def save(self, settings: Settings, password: str) -> None:
-        """Save the settings in a file, and the password in the keyring."""
+        """Save the settings in a file, and the password in the keyring.
+
+        The keyring forgets the password of an account that was used before.
+        """
+        old = self.last_settings()
         key = _key(settings.email)
         self._run(["secret-tool", "store", "--label=EndNote Web sync", *key], password)
         if self.password(settings.email) != password:
             msg = "the keyring did not return the password that was saved"
             raise DesktopError(msg)
+        if old is not None and old.email != settings.email:
+            self._forget(old.email)
         self._settings.parent.mkdir(parents=True, exist_ok=True)
         content = {"email": settings.email, "library": str(settings.library)}
         self._settings.write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
@@ -141,12 +156,20 @@ class Desktop:
             msg = f"the keyring has no password for EndNote Web, so run: {COMMAND} setup"
             raise DesktopError(msg) from error
 
+    def _forget(self, email: str) -> None:
+        """Remove a password from the keyring, if there is one."""
+        try:
+            self.password(email)
+        except DesktopError:
+            return
+        self._run(["secret-tool", "clear", *_key(email)], "")
+
     def install(self) -> None:
         """Copy the program to the home folder, so the timer does not need this folder."""
         if self._link.exists() and not self._link.is_symlink():
             msg = f"{self._link} is a file of another program"
             raise DesktopError(msg)
-        if self._program != SOURCE:
+        if self._program.resolve() != SOURCE.resolve():
             self._program.mkdir(parents=True, exist_ok=True)
             for name in ("pixi.toml", "pixi.lock", "pyproject.toml"):
                 shutil.copyfile(SOURCE / name, self._program / name)
@@ -174,15 +197,18 @@ class Desktop:
         for suffix in ("service", "timer"):
             (self._units / f"{NAME}.{suffix}").unlink(missing_ok=True)
         self._run(["systemctl", "--user", "daemon-reload"], "")
-        self._run(["secret-tool", "clear", *_key(settings.email)], "")
+        self._forget(settings.email)
         if self._link.is_symlink():
             self._link.unlink()
         self._settings.unlink()
         shutil.rmtree(self._program, ignore_errors=True)
 
     def notify(self, message: str) -> None:
-        """Show a notification."""
-        self._run(["notify-send", "--app-name=EndNote sync", "EndNote sync stopped", message], "")
+        """Show a notification, if the desktop can."""
+        with suppress(DesktopError):
+            self._run(
+                ["notify-send", "--app-name=EndNote sync", "EndNote sync stopped", message], ""
+            )
 
 
 def _key(email: str) -> list[str]:

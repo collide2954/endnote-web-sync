@@ -5,8 +5,7 @@ from pathlib import Path
 import pytest
 from tests.fake import record
 
-from endnote_web.library import FIGURE, Attachment, reference_type, write
-from endnote_web.service import ServiceError
+from endnote_web.library import FIGURE, GENERIC, Attachment, reference_type, write
 
 
 def rows(path: Path, query: str) -> list[tuple[object, ...]]:
@@ -21,9 +20,8 @@ def test_a_type_gets_the_number_of_the_desktop_program() -> None:
 
 
 @pytest.mark.parametrize("kind", ["999", "", None])
-def test_an_unknown_type_is_an_error(kind: str | None) -> None:
-    with pytest.raises(ServiceError, match="unknown reference type"):
-        reference_type(record(1, referenceType=kind))
+def test_an_unknown_type_becomes_generic(kind: str | None) -> None:
+    assert reference_type(record(1, referenceType=kind)) == GENERIC
 
 
 def test_the_library_has_the_fields_of_each_reference(tmp_path: Path) -> None:
@@ -60,6 +58,6 @@ def test_the_data_folder_has_a_copy_of_the_database(tmp_path: Path) -> None:
 def test_a_failed_write_keeps_the_older_library(tmp_path: Path) -> None:
     library = tmp_path / "Papers.enl"
     write(library, [record(1)], [])
-    with pytest.raises(ServiceError):
-        write(library, [record(2, referenceType="999")], [])
+    with pytest.raises(KeyError):
+        write(library, [record(2)], [Attachment("ref-3", "1/a.pdf", "/a", 1)])
     assert rows(library, "SELECT title FROM refs") == [("Paper 1",)]

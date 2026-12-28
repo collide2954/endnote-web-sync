@@ -81,6 +81,9 @@ def test_an_address_comes_from_the_doi_before_the_page() -> None:
     assert address(record(1, url=page)) == page
     assert address(record(1, url=[page, "http://example.org/2"])) == page
     assert address(record(1, url="javascript:alert(1)")) == ""
+    encoded = "https://doi.org/10.1002/(SICI)1097%3C1::AID%3E3.0"
+    assert address(record(1, electronicResourceNumber=encoded)) == encoded
+    assert address(record(1, electronicResourceNumber="10.1000/x, PMID 3")).endswith("/x")
 
 
 def test_control_characters_do_not_reach_the_terminal(terminal: Terminal) -> None:

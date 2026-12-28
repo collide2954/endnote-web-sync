@@ -5,7 +5,7 @@ import re
 import shutil
 import sys
 from typing import TextIO
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from endnote_web.service import Json, Record, text
 from endnote_web.sync import Result, attachments
@@ -90,7 +90,7 @@ def summary(result: Result, screen: Screen) -> str:
         counts.append(f"{result.downloaded} new")
     lines = [f"{screen.paint(*state)}  {', '.join(counts)}"]
     parts = [
-        (result.failed, RED, "missing here, and the next sync tries again"),
+        (result.failed, RED, "not downloaded, and the next sync tries again"),
         (
             result.set_aside,
             YELLOW,
@@ -118,7 +118,7 @@ def address(record: Record) -> str:
     """Return the web address of a reference, or nothing when it has none."""
     doi = DOI.search(_words(record.get("electronicResourceNumber")))
     if doi is not None:
-        return "https://doi.org/" + quote(doi[0], safe="/:;()")
+        return "https://doi.org/" + quote(unquote(doi[0].rstrip(".,;")), safe="/:;()")
     page = ADDRESS.search(_words(record.get("url")))
     return "" if page is None else quote(page[0], safe="/:;()?&=#%+,~@!$'*")
 

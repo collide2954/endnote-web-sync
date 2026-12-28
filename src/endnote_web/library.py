@@ -11,8 +11,9 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from endnote_web.service import Json, Record, ServiceError, text
+from endnote_web.service import Json, Record, text
 
+GENERIC = 13  # the type of the desktop program for everything that has no type of its own
 ATTACHMENT = 1
 FIGURE = 2
 # The number of a reference type in the web service, and its number in a library.
@@ -104,16 +105,12 @@ class Attachment:
 
 
 def reference_type(record: Record) -> int:
-    """Return the number that a library has for the type of `record`.
+    """Return the number that a library has for the type of `record`, or `GENERIC` for a new type.
 
-    Raises:
-        ServiceError: when the web service sends a type that is not in `TYPES`.
+    The JSON file beside the library keeps the type that the web service sent.
     """
     own = text(record.get("referenceType"))
-    if not own.isdecimal() or int(own) not in TYPES:
-        msg = f"EndNote Web sent the unknown reference type {own!r}"
-        raise ServiceError(msg)
-    return TYPES[int(own)]
+    return TYPES.get(int(own), GENERIC) if own.isdecimal() else GENERIC
 
 
 def _seconds(value: Json) -> int:

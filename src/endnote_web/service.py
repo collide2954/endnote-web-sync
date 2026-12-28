@@ -44,6 +44,10 @@ class ServiceError(Exception):
     """EndNote Web refused a request, or its answer has an unknown form."""
 
 
+class StopError(ServiceError):
+    """EndNote Web would refuse every later request too, so the sync has to stop."""
+
+
 def records(value: Json) -> list[Record]:
     """Return the objects of a list, and an empty list for null."""
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
@@ -144,13 +148,19 @@ class Service:
                 if code < HTTPStatus.INTERNAL_SERVER_ERROR and code != HTTPStatus.TOO_MANY_REQUESTS:
                     raise
             self._wait(2.0**number)
-        return attempt()
+        try:
+            return attempt()
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+                msg = "EndNote Web asks for a pause, so try again later"
+                raise StopError(msg) from error
+            raise
 
 
 def _expect_success(response: httpx.Response) -> None:
     if response.status_code == HTTPStatus.UNAUTHORIZED:
         msg = "the sign-in has expired, so start the sync again"
-        raise ServiceError(msg)
+        raise StopError(msg)
     response.raise_for_status()
 
 

@@ -113,6 +113,87 @@ def test_a_file_that_changed_on_both_sides_is_kept_twice(tmp_path: Path) -> None
     assert len(pdfs(tmp_path)) == 3
 
 
+def test_an_edit_that_keeps_the_size_is_never_overwritten(tmp_path: Path) -> None:
+    fake = Fake([reference(1)])
+    run(fake, tmp_path)
+    mine = PDF.replace(b"short", b"MINE!")
+    pdf(tmp_path).write_bytes(mine)
+    run(fake, tmp_path)
+    change_online(fake)
+    assert run(fake, tmp_path).set_aside == ["Garcia 1 (edited here).pdf"]
+    assert pdfs(tmp_path) == {"Garcia 1.pdf": NEW, "Garcia 1 (edited here).pdf": mine}
+
+
+def test_a_new_name_online_keeps_the_edits_here(tmp_path: Path) -> None:
+    fake = Fake([reference(1)])
+    run(fake, tmp_path)
+    pdf(tmp_path).write_bytes(MINE)
+    fake.references[0] = reference(
+        1, files=[{"guid": "file-1", "name": "River.pdf", "size": len(PDF)}]
+    )
+    assert run(fake, tmp_path).edited == ["River.pdf"]
+    assert pdfs(tmp_path) == {"River.pdf": MINE}
+
+
+@pytest.mark.parametrize("damage", ["{", "[]", '{"x/Garcia 1.pdf": {"size": null}}'])
+def test_a_damaged_list_of_downloads_loses_no_edit(tmp_path: Path, damage: str) -> None:
+    fake = Fake([reference(1)])
+    run(fake, tmp_path)
+    pdf(tmp_path).write_bytes(MINE)
+    (tmp_path / "Papers.Data/sync.json").write_text(damage)
+    run(fake, tmp_path)
+    assert pdfs(tmp_path) == {"Garcia 1.pdf": PDF, "Garcia 1 (edited here).pdf": MINE}
+
+
+def test_a_damaged_json_file_is_written_again(tmp_path: Path) -> None:
+    fake = Fake([reference(1)])
+    run(fake, tmp_path)
+    raw = tmp_path / "Papers.library.json"
+    good = raw.read_bytes()
+    raw.write_text("{")
+    run(fake, tmp_path)
+    assert raw.read_bytes() == good
+
+
+def test_the_list_of_an_older_version_starts_no_download(tmp_path: Path) -> None:
+    fake = Fake([reference(1)])
+    run(fake, tmp_path)
+    path = pdf(tmp_path)
+    older = {f"{path.parent.name}/{path.name}": len(PDF)}
+    (tmp_path / "Papers.Data/sync.json").write_text(json.dumps(older))
+    assert run(fake, tmp_path).downloaded == 0
+    path.write_bytes(MINE)
+    assert run(fake, tmp_path).edited == ["Garcia 1.pdf"]
+
+
+def test_an_older_file_stays_in_the_library_when_the_new_one_fails(tmp_path: Path) -> None:
+    fake = Fake([reference(1)])
+    run(fake, tmp_path)
+    change_online(fake)
+    fake.content.clear()
+    result = run(fake, tmp_path)
+    assert (len(result.failed), result.files) == (1, 1)
+    with closing(sqlite3.connect(tmp_path / "Papers.enl")) as database:
+        assert database.execute("SELECT count(*) FROM file_res").fetchone() == (1,)
+
+
+@pytest.mark.parametrize(
+    ("status", "message", "attempts"), [(401, "has expired", 1), (429, "asks for a pause", 4)]
+)
+def test_a_refusal_of_all_requests_stops_the_sync(
+    tmp_path: Path, status: int, message: str, attempts: int
+) -> None:
+    fake = Fake(reference(n) for n in range(9))
+    fake.refusal = status
+    with pytest.raises(ServiceError, match=message):
+        run(fake, tmp_path)
+    assert len(fake.downloads) == attempts
+
+
+def test_an_unknown_type_does_not_stop_the_sync(tmp_path: Path) -> None:
+    assert run(Fake([reference(1), reference(2, referenceType="999")]), tmp_path).files == 2
+
+
 def test_a_failed_download_leaves_the_edited_file_in_its_place(tmp_path: Path) -> None:
     fake = Fake([reference(1)])
     run(fake, tmp_path)
@@ -133,10 +214,14 @@ def test_a_file_with_the_wrong_size_is_reported_and_tried_again(tmp_path: Path) 
     assert (result.failed, result.files) == ([], 2)
 
 
-def test_a_lost_connection_stops_the_sync(tmp_path: Path) -> None:
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout])
+def test_a_lost_connection_stops_the_sync(
+    tmp_path: Path, error: type[httpx.TransportError]
+) -> None:
     fake = Fake([reference(1), reference(2)])
     fake.is_offline = True
-    with pytest.raises(httpx.ConnectError):
+    fake.offline_error = error
+    with pytest.raises(error):
         run(fake, tmp_path)
     fake.is_offline = False
     assert run(fake, tmp_path).files == 2
@@ -185,6 +270,7 @@ def test_the_json_file_keeps_every_field(tmp_path: Path) -> None:
         ("", "file"),
         ("Müller 2019.pdf", "Müller 2019.pdf"),
         ("é" * 300 + ".pdf", "é" * 98 + ".pdf"),
+        ("Garcia et al. " + "a long title " * 30, ("Garcia et al. " + "a long title " * 30)[:200]),
     ],
 )
 def test_a_file_name_cannot_leave_its_folder(name: str, safe: str) -> None:

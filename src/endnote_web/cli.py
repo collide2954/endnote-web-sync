@@ -4,10 +4,12 @@ import argparse
 import sys
 from contextlib import closing
 from getpass import getpass
+from importlib.metadata import version
 from pathlib import Path
 
 from httpx import Client, HTTPError, TransportError
 
+from endnote_web.desktop import NAME as PROGRAM
 from endnote_web.desktop import OFFLINE, Desktop, DesktopError, Settings
 from endnote_web.screen import Screen, missing, summary
 from endnote_web.service import Service, ServiceError
@@ -33,6 +35,7 @@ def _parse(arguments: list[str] | None) -> Options:
         prog="endnote-sync",
         description="Keep a copy of your EndNote Web library and its PDF files on this computer.",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version(PROGRAM)}")
     parser.add_argument(
         "action",
         nargs="?",

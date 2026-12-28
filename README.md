@@ -44,6 +44,7 @@ change to the code, run the setup again.
 | `endnote-sync missing` | Lists the references without a file, with links to their pages |
 | `endnote-sync setup` | Saves a new password or another place |
 | `endnote-sync setup --timer` | Also syncs every four hours without you |
+| `endnote-sync --version` | Shows the version |
 | `endnote-sync remove` | Removes the timer, the password and the program, and keeps the library |
 | `journalctl --user -u endnote-web-sync` | Shows what the timer did |
 

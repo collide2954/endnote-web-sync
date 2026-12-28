@@ -6,7 +6,7 @@ import pytest
 from tests.fake import EMAIL, PASSWORD, Fake, reference
 
 from endnote_web import cli
-from endnote_web.desktop import OFFLINE, Desktop, DesktopError
+from endnote_web.desktop import OFFLINE, SOURCE, Desktop, DesktopError
 from endnote_web.service import Service
 
 
@@ -188,6 +188,15 @@ def test_a_list_before_the_first_copy_names_the_command(
     computer.library.with_suffix(".library.json").unlink()
     assert computer.run("missing") == 1
     assert "run: endnote-sync" in capsys.readouterr().err
+
+
+def test_the_version_is_the_one_in_both_manifests(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--version"])
+    assert stop.value.code == 0
+    shown = capsys.readouterr().out.split()[-1]
+    for name in ("pixi.toml", "pyproject.toml"):
+        assert f'\nversion = "{shown}"\n' in (SOURCE / name).read_text()
 
 
 def test_the_removal_keeps_the_library(computer: Computer) -> None:

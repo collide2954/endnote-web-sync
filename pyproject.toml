@@ -1,6 +1,6 @@
 [project]
 name = "endnote-web-sync"
-version = "2026.12.28"
+version = "2026.12.28.1"
 description = "Keeps a copy of an EndNote Web library and its PDF files on this computer"
 requires-python = ">=3.13"
 license = "Apache-2.0"

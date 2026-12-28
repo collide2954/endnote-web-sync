@@ -1,6 +1,6 @@
 [workspace]
 name = "endnote-web-sync"
-version = "2026.12.28"
+version = "2026.12.28.1"
 description = "Keeps a copy of an EndNote Web library and its PDF files on this computer"
 authors = ["Brett Gilio <194427610+collide2954@users.noreply.github.com>"]
 license = "Apache-2.0"
